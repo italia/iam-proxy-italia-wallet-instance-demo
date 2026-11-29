@@ -291,7 +291,10 @@ def request_credential(
         "Authorization": f"DPoP {access_token}",
         "DPoP": dpop_proof_jwt,
     }
-    data = {"credential_identifier": credential_id, "proof": {"proof_type": "jwt", "jwt": proof_jwt}}
+    data = {
+        "credential_identifier": credential_id,
+        "proofs": {"jwt": [proof_jwt]},
+    }
 
     logger.info(f"Header: {json.dumps(headers, indent=2)}")
 
