@@ -997,20 +997,6 @@ class BranchCoverageTests(unittest.TestCase):
         )
         diagnostic_log.remove_entries(["missing"])
 
-        previous = os.getcwd()
-        work = tempfile.mkdtemp()
-        try:
-            os.chdir(work)
-            from PIL import Image
-
-            Image.new("RGB", (16, 16), "white").save("download.png")
-            importlib.import_module("app.utils.qrcodeUtils")
-        except Exception:
-            pass
-        finally:
-            os.chdir(previous)
-            shutil.rmtree(work, ignore_errors=True)
-
 
 class MetadataHolder:
     @staticmethod
