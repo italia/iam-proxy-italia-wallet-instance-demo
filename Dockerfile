@@ -16,7 +16,8 @@ RUN pip3 install --upgrade pip setuptools wheel --break-system-packages
 RUN pip3 install "poetry==$POETRY_VERSION"
 
 RUN poetry config virtualenvs.in-project true && \
-    poetry install --only main --no-root
+    poetry install --only main --no-root && \
+    rm -rf /root/.cache
 
 # --- RUNTIME ---
 FROM python:3.12-slim
