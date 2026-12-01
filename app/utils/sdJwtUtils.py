@@ -4,7 +4,8 @@ import logging
 from jwcrypto import jwk
 from pyeudiw.sd_jwt.holder import SDJWTHolder
 from pyeudiw.sd_jwt.issuer import SDJWTIssuer, SDObj
-from pyeudiw.sd_jwt.verifier import SDJWTVerifier
+from pyeudiw.sd_jwt.sd_jwt import SdJwt
+from pyeudiw.sd_jwt.vc_verifier import SdJwtVcVerificationOptions, SdJwtVcVerifier
 
 from app.utils.utils import base64url_decode, sanitize_for_logging
 
@@ -113,9 +114,13 @@ def decode_and_verify_sd_jwt(sd_jwt_compact: str, jwks: dict, disclosures=None) 
     """
     Legge un SD-JWT da una stringa in input e lo valida.
     Ritorna il payload decodificato se valido con le disclosure rivelate, altrimenti solleva ValueError.
+
+    Supports issuer key resolution via header ``kid`` and/or ``x5c`` against the
+    provided issuer JWKS (``require_kid`` is False for interop). The
+    ``disclosures`` argument is ignored; disclosures are taken from the compact
+    SD-JWT string.
     """
     try:
-        # Estrai la lista delle chiavi da jwks
         jwks_keys = jwks.get("keys")
         if not isinstance(jwks_keys, list):
             raise ValueError("Il parametro 'jwks' non contiene una lista valida di chiavi in 'keys'")
@@ -124,51 +129,20 @@ def decode_and_verify_sd_jwt(sd_jwt_compact: str, jwks: dict, disclosures=None) 
         # codeql[py/log-injection]
         logger.debug("%s", sanitize_for_logging(sd_jwt_compact))
 
-        # Decodifica header e payload
-        header_b64, payload_b64, signature_b64 = sd_jwt_compact.split(".")
-        header_json = base64url_decode(header_b64).decode()
-        payload_json = base64url_decode(payload_b64).decode()
-        header = json.loads(header_json)
-        payload = json.loads(payload_json)
-
+        sdjwt = SdJwt(sd_jwt_compact)
+        issuer_jwt = sdjwt.get_issuer_jwt()
         logger.debug("✅ Credenziale decodificata")
         logger.debug("📦 Header:")
         # codeql[py/log-injection]
-        logger.debug("%s", sanitize_for_logging(json.dumps(header, indent=2)))
+        logger.debug("%s", sanitize_for_logging(json.dumps(issuer_jwt.header, indent=2)))
         logger.debug("📦 Payload:")
         # codeql[py/log-injection]
-        logger.debug("%s", sanitize_for_logging(json.dumps(payload, indent=2)))
+        logger.debug("%s", sanitize_for_logging(json.dumps(issuer_jwt.payload, indent=2)))
 
-        # Estrai il kid
-        kid = header.get("kid")
-        if not kid:
-            raise ValueError("Nessun 'kid' presente nell'header del SD-JWT")
-
-        # Cerca la chiave con il kid corrispondente
-        issuer_pub_jwk = next((k for k in jwks_keys if k.get("kid") == kid), None)
-        if not issuer_pub_jwk:
-            raise ValueError(f"Nessuna chiave trovata con kid={kid} per validare la firma del SD-JWT")
-
-        # codeql[py/log-injection]
-        logger.debug("🔑 Chiave trovata con kid: %s", sanitize_for_logging(kid))
-        # codeql[py/log-injection]
-        logger.debug("%s", sanitize_for_logging(json.dumps(issuer_pub_jwk, indent=2)))
-
-        # Importa la chiave per ispezione della curva (opzionale)
-        public_jwk = jwk.JWK()
-        public_jwk.import_key(**issuer_pub_jwk)
-
-        # Callback per ottenere la chiave pubblica del firmatario
-        cb_get_issuer_key = _make_issuer_key_callback(issuer_pub_jwk)
-
-        # Crea il verifier
-        verifier = SDJWTVerifier(sd_jwt_compact, cb_get_issuer_key)
-
-        # Filtra disclosure duplicate
-        if disclosures:
-            claims = verifier.get_verified_payload(disclosures=disclosures)
-        else:
-            claims = verifier.get_verified_payload()
+        claims = SdJwtVcVerifier(
+            issuer_jwks=jwks_keys,
+            options=SdJwtVcVerificationOptions(require_kid=False),
+        ).verify(sd_jwt_compact)
 
         logger.debug("✅ Decodifica e validazione riuscita!")
         logger.debug("📦 Claims finali:")
@@ -294,16 +268,3 @@ def _split_sd_jwt_presentation(sd_jwt_str):
     disclosures = parts[1:]
     return sd_jwt, disclosures
 
-
-def _make_issuer_key_callback(jwk_dict: dict):
-    """
-    Restituisce una funzione callback compatibile con SDJWTVerifier,
-    che fornisce una JWK pubblica per la verifica, a partire da un dizionario JWK.
-    """
-    jwk_obj = jwk.JWK()
-    jwk_obj.import_key(**jwk_dict)
-
-    def get_issuer_key(issuer: str, headers: dict) -> list[jwk.JWK]:
-        return [jwk_obj]  # ✅ restituisce direttamente oggetto JWK
-
-    return get_issuer_key
