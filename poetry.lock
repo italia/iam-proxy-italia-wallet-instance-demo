@@ -1891,14 +1891,14 @@ crypto = ["cryptography (>=3.4.0)"]
 
 [[package]]
 name = "pymdoccbor"
-version = "1.4.0"
+version = "1.5.0"
 description = "Python parser and writer for Mobile Driving License and EUDI Wallet MDOC CBOR."
 optional = false
 python-versions = "*"
 groups = ["main"]
 files = [
-    {file = "pymdoccbor-1.4.0-py3-none-any.whl", hash = "sha256:939d8bbc4a632484b05b44ab0037d51c4415b5ce9261ec68a8a8f4b28063285d"},
-    {file = "pymdoccbor-1.4.0.tar.gz", hash = "sha256:7c01c5dfa206447a3a3a25c6c814ee2f6468246a48184e78c82e2ef0816b5d97"},
+    {file = "pymdoccbor-1.5.0-py3-none-any.whl", hash = "sha256:56408009dca4d8cb95e6a4302268c7eaa13ecb264b1b5f69a1bf5022127491d0"},
+    {file = "pymdoccbor-1.5.0.tar.gz", hash = "sha256:c1b7b8c0283c6343fef071510ff50d2d320f661c29d413af4eb8af0c25edaaca"},
 ]
 
 [package.dependencies]
@@ -2282,4 +2282,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "c741d6304b62642723a31c3a0db10dfaf0c0d9984049b05d5518cc8dbc742d29"
+content-hash = "c8675bfc0785525814621f64a3647c0a3c578e6d4c624aee9810524b9d8aea02"
