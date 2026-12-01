@@ -91,21 +91,24 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def _certificate() -> bytes:
-    key = ec.generate_private_key(ec.SECP256R1())
+def _self_signed_certificate(key=None) -> x509.Certificate:
+    private_key = key or ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "issuer.example.org")])
     now = datetime.datetime.now(datetime.timezone.utc)
-    certificate = (
+    return (
         x509.CertificateBuilder()
         .subject_name(name)
         .issuer_name(name)
-        .public_key(key.public_key())
+        .public_key(private_key.public_key())
         .serial_number(1)
         .not_valid_before(now)
         .not_valid_after(now + datetime.timedelta(days=1))
-        .sign(key, hashes.SHA256())
+        .sign(private_key, hashes.SHA256())
     )
-    return certificate.public_bytes(serialization.Encoding.DER)
+
+
+def _certificate() -> bytes:
+    return _self_signed_certificate().public_bytes(serialization.Encoding.DER)
 
 
 def _mdoc_token() -> str:
@@ -519,6 +522,53 @@ class ProtocolHelperIntegrationTests(unittest.TestCase):
         encoded = utils.base64url_encode(b"wallet")
         self.assertEqual(utils.base64url_decode(encoded), b"wallet")
         self.assertIn("family_name", utils.sanitize_for_logging("family_name\nRossi"))
+
+    def test_decode_and_verify_sd_jwt_x5c_without_kid(self):
+        """Credo-TS shaped credential: x5c present, kid absent."""
+        from jwcrypto import jwk
+        from pyeudiw.jwt.jws_helper import JWSHelper
+        from pyeudiw.sd_jwt.common import SDObj
+        from pyeudiw.sd_jwt.issuer import SDJWTIssuer
+
+        from app.utils import sdJwtUtils
+
+        private = ec.generate_private_key(ec.SECP256R1())
+        cert = _self_signed_certificate(private)
+        x5c = [base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()]
+
+        private_jwk = jwk.JWK.from_pem(
+            private.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            )
+        ).export(as_dict=True)
+        private_jwk.pop("kid", None)
+
+        claims = {
+            "iss": "https://issuer.example.org",
+            "vct": "urn:pid",
+            SDObj("given_name"): "Mario",
+        }
+        issuer = SDJWTIssuer(
+            user_claims=claims,
+            issuer_keys=[private_jwk],
+            add_decoy_claims=False,
+            extra_header_parameters={"typ": "dc+sd-jwt", "x5c": x5c},
+        )
+        signed = JWSHelper(private_jwk).sign(
+            issuer.sd_jwt_payload,
+            protected={"alg": "ES256", "typ": "dc+sd-jwt", "x5c": x5c},
+            kid_in_header=False,
+        )
+        issued = "~".join([signed] + [d.b64 for d in issuer.ii_disclosures] + [""])
+        header_b64 = issued.split(".", 1)[0]
+        header = json.loads(base64.urlsafe_b64decode(header_b64 + "=="))
+        self.assertNotIn("kid", header)
+        self.assertIn("x5c", header)
+
+        public_jwk = jwk.JWK.from_pem(cert.public_bytes(serialization.Encoding.PEM)).export(as_dict=True)
+        public_jwk.pop("kid", None)
+        revealed = sdJwtUtils.decode_and_verify_sd_jwt(issued, {"keys": [public_jwk]})
+        self.assertEqual(revealed["given_name"], "Mario")
 
     def test_service_error_paths_and_transaction_log(self):
         import app as app_module
