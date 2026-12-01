@@ -76,7 +76,6 @@ from app.service.itwallet_helpers import (
 )
 from app.store import app_state
 from app.utils.cborUtils import decode_and_verify_issuer_signed
-from app.utils.trusted_roots import trusted_roots_from_wallet_config
 from app.utils.diagnostic_log import diagnostic_peer
 from app.utils.http_utils import _parse_json_response, http_request_with_retry
 from app.utils.itwalletUtils import (
@@ -101,6 +100,7 @@ from app.utils.itwalletUtils import (
 from app.utils.jwtUtils import decode_and_verify_jwt, extract_key_for_enc, is_jwt
 from app.utils.oidFedUtils import oid_fed_fetch_openid_configuration, oid_fed_list
 from app.utils.sdJwtUtils import decode_and_verify_sd_jwt, paths_to_nested_dict, present_sd_jwt
+from app.utils.trusted_roots import trusted_roots_from_wallet_config
 from app.utils.utils import (
     ec_private_key_from_pem_file,
     ec_public_key_from_pem_file,
@@ -1141,9 +1141,7 @@ class IssuanceFlow:
                 ),
                 expected_version="1.0",
                 expected_doc_type=expected_doc,
-                trusted_root_certs=trusted_roots_from_wallet_config(
-                    current_app.config.get("wallet_instance")
-                ),
+                trusted_root_certs=trusted_roots_from_wallet_config(current_app.config.get("wallet_instance")),
             )
             if not result_json:
                 logger.info("Invalid credential #%d (mdoc)", index)
