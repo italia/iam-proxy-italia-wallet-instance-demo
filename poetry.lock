@@ -1825,7 +1825,7 @@ typing-extensions = ">=4.14.1"
 
 [[package]]
 name = "pyeudiw"
-version = "2.11.0"
+version = "2.12.0"
 description = "Python toolchain for building an OpenID4VP RP with a SATOSA backend compliant to the Italian Wallet Solution."
 optional = false
 python-versions = "*"
@@ -1851,8 +1851,8 @@ test = ["pytest", "pytest-mock"]
 [package.source]
 type = "git"
 url = "https://github.com/italia/eudi-wallet-it-python"
-reference = "2.11.0"
-resolved_reference = "5a4cd7f4ead732a926b181f815b4cb285a928cae"
+reference = "2.12.0"
+resolved_reference = "21e678c4b16d172543c99d998215c8e74bf34e7e"
 
 [[package]]
 name = "pyjwt"
@@ -2035,14 +2035,14 @@ files = [
 
 [[package]]
 name = "soupsieve"
-version = "4.1.3"
+version = "4.1.4"
 description = "A modern CSS selector implementation for Beautiful Soup."
 optional = false
 python-versions = ">=3.11.5"
 groups = ["main"]
 files = [
-    {file = "soupsieve-4.1.3-py3-none-any.whl", hash = "sha256:7a390d1a57d1ab7bb228531e9b8a750a5ebf87db774e0ef6faeeac057d22a5bf"},
-    {file = "soupsieve-4.1.3.tar.gz", hash = "sha256:13f70186c8f40bf8d0ff7bbab09a18fb149600b465269207b5e5b588f55fda08"},
+    {file = "soupsieve-4.1.4-py3-none-any.whl", hash = "sha256:03bbb16915c1e13a4746fdc84a97e5999888aae3208516604d7bfc786aba0aef"},
+    {file = "soupsieve-4.1.4.tar.gz", hash = "sha256:9f12cb9fabef3bbde8eea07539412512960fe2320d67834b3c5be71d9aea522f"},
 ]
 
 [[package]]
@@ -2264,4 +2264,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "d74c473a77b084108b0243b4035ec80923d5ee1350c52b9b23762bd9b02c220e"
+content-hash = "670babdf9b57a3b1fcf1730621f8f0ec6cd396d4fd5055060028fa83420cddf4"
