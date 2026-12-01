@@ -267,4 +267,3 @@ def _split_sd_jwt_presentation(sd_jwt_str):
     sd_jwt = parts[0]
     disclosures = parts[1:]
     return sd_jwt, disclosures
-
