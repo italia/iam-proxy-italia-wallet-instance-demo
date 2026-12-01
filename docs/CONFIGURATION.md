@@ -106,6 +106,10 @@ Security capabilities declared in the wallet attestation.
 | `user_authentication` | `[iso_18045_basic]` | Supported user authentication mechanisms |
 | `certification` | URL | Registry URL for certification verification |
 | `oauth_authorization_server` | URL | Authorization server URL for OpenID4VP |
+| `trusted_root_certs_dir` | `/certs/x509` | Directory of IACA/root PEMs for mdoc verification |
+| `trusted_root_certs` | list of paths/PEM | Optional inline roots; applied **together** with the directory |
+
+`trusted_root_certs_dir` and `trusted_root_certs` are not mutually exclusive. Both are loaded; together they form the trusted roots passed to pymdoccbor.
 
 ### `credential_issuers`
 

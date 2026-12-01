@@ -26,7 +26,11 @@ logger = logging.getLogger(__name__)
 
 
 def decode_and_verify_issuer_signed(
-    issuer_signed_base64_url: str, expected_namespaces: list, expected_version: str, expected_doc_type: str
+    issuer_signed_base64_url: str,
+    expected_namespaces: list,
+    expected_version: str,
+    expected_doc_type: str,
+    trusted_root_certs: list | None = None,
 ) -> dict | None:
     """
     Decode and verify a base64url-encoded IssuerSigned CBOR mdoc credential (ISO 18013-5).
@@ -35,11 +39,15 @@ def decode_and_verify_issuer_signed(
     :param expected_namespaces: List of namespace keys expected in the credential.
     :param expected_version: Expected MSO version string.
     :param expected_doc_type: Expected MSO docType string.
+    :param trusted_root_certs: IACA/root sources (paths or PEM). Required by pymdoccbor 1.5+.
     :return: Dict with 'nameSpaces' and 'mso' keys, or None if validation fails.
     """
     logger.debug("Decoding and verifying IssuerSigned credential.")
     # codeql[py/log-injection]
     logger.debug("Raw input: %s", sanitize_for_logging(issuer_signed_base64_url))
+
+    if not trusted_root_certs:
+        raise ValueError("trusted_root_certs is required for mdoc IssuerSigned verification")
 
     issuer_signed_bytes = base64url_decode(issuer_signed_base64_url)
     issuer_signed_raw = cbor2.loads(issuer_signed_bytes)
@@ -52,19 +60,31 @@ def decode_and_verify_issuer_signed(
     device_response_bytes = cbor2.dumps(device_response_dict)
 
     (mdoc := MdocCbor()).loads(device_response_bytes)
-    if not mdoc.verify():
+    if not mdoc.verify(trusted_root_certs=trusted_root_certs):
         if mdoc.documents_invalid:
-            doc: MobileDocument = mdoc.documents_invalid[0]
-            if doc.hash_verification and not doc.hash_verification["valid"]:
+            invalid = mdoc.documents_invalid[0]
+            if isinstance(invalid, MobileDocument):
+                if invalid.hash_verification and not invalid.hash_verification["valid"]:
+                    logger.error(
+                        "Namespace hash validation failed. Mismatched entries: %s",
+                        invalid.hash_verification.get("failed", []),
+                    )
+                    return None
+            else:
                 logger.error(
-                    "Namespace hash validation failed. Mismatched entries: %s", doc.hash_verification.get("failed", [])
+                    "IssuerSigned verification failed with non-document invalid entry: %s",
+                    type(invalid).__name__,
                 )
-                return None
         logger.error("IssuerSigned verification failed.")
         return None
 
     doc: MobileDocument = mdoc.documents[0]
-    logger.debug("Namespace hashes verified: %d/%d.", doc.hash_verification["verified"], doc.hash_verification["total"])
+    if doc.hash_verification:
+        logger.debug(
+            "Namespace hashes verified: %d/%d.",
+            doc.hash_verification["verified"],
+            doc.hash_verification["total"],
+        )
 
     mso_dict = doc.issuersigned.issuer_auth.payload_as_dict
 
