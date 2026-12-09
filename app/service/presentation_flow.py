@@ -74,7 +74,7 @@ from app.service.itwallet_helpers import (
     validate_response_type,
 )
 from app.store import app_state, transaction_log
-from app.utils.cborUtils import decode_and_verify_issuer_signed
+from app.utils.cborUtils import decode_and_verify_issuer_signed, jwk_thumbprint_sha256, present_mdoc
 from app.utils.diagnostic_log import diagnostic_peer
 from app.utils.http_utils import _parse_json_response, http_request_with_retry
 from app.utils.itwalletUtils import (
@@ -378,9 +378,12 @@ class PresentationFlow:
         vp_token_claims: dict,
         rp_client_id: str,
         rp_nonce: str,
+        wallet_private_key,
         wallet_private_key_jwk_dict: dict,
+        response_uri: str,
+        jwk_thumbprint: bytes | None,
     ) -> None:
-        """Find credential for item, build SD-JWT presentation, add to vp_token_claims if found."""
+        """Find credential for item, build SD-JWT or mdoc presentation, add to vp_token_claims if found."""
         logger.debug(
             f"Entering method: _add_credential_presentation_to_vp. Params [item: {item}, vp_token_claims: {vp_token_claims}]"
         )
@@ -397,6 +400,24 @@ class PresentationFlow:
             sanitize_for_logging(status),
             sanitize_for_logging(get_status_description(status)),
         )
+        if item.get("format") == "mso_mdoc":
+            claim_paths = [
+                c["path"] for c in item.get("claims", []) if isinstance(c.get("path"), list) and c.get("path")
+            ]
+            presentation = present_mdoc(
+                issuer_signed_base64_url=value.get("data_row"),
+                doctype=vct,
+                client_id=rp_client_id,
+                nonce=rp_nonce,
+                response_uri=response_uri,
+                holder_private_key=wallet_private_key,
+                jwk_thumbprint=jwk_thumbprint,
+                claim_paths=claim_paths,
+            )
+            if presentation:
+                vp_token_claims[item["id"]] = [presentation]
+            return
+
         claim_paths = [c["path"][0] for c in item.get("claims", []) if c.get("path")]
         claim_paths_nested = paths_to_nested_dict(claim_paths)
         presentation = present_sd_jwt(
@@ -461,6 +482,12 @@ class PresentationFlow:
 
         self.session["wallet_client_id"] = wallet_client_id
 
+        jwk_thumbprint = None
+        if enc:
+            enc_key_json = extract_key_for_enc(response_enc_jwks or rp_jwks)
+            if enc_key_json:
+                jwk_thumbprint = jwk_thumbprint_sha256(json.loads(enc_key_json))
+
         vp_token_claims = {}
 
         for item in credentials_presenting:
@@ -469,7 +496,10 @@ class PresentationFlow:
                 vp_token_claims,
                 rp_client_id if rp_client_id else rp_response_uri,  # todo check
                 rp_nonce,
+                wallet_private_key,
                 wallet_private_key_jwk_dict,
+                rp_response_uri,
+                jwk_thumbprint,
             )
 
         if len(vp_token_claims) == 0:

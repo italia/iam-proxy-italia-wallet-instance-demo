@@ -8,9 +8,12 @@ References:
 - RFC 8949 (CBOR): https://datatracker.ietf.org/doc/html/rfc8949
 - RFC 9053: https://datatracker.ietf.org/doc/html/rfc9053
 - IT-WALLET v1.3.3 SPECS: https://italia.github.io/eid-wallet-it-docs/releases/1.3.3/en/credential-data-model.html#mdoc-cbor-credential-format
+- OpenID4VP 1.0 Appendix B.2 (SessionTranscript / DeviceAuth)
 """
 
 import base64
+import hashlib
+import json
 import logging
 import pprint
 from datetime import date, datetime, timezone
@@ -18,11 +21,228 @@ from decimal import Decimal
 from typing import TypeVar
 
 import cbor2
+import pycose.algorithms
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
+from pycose.headers import Algorithm
+from pycose.keys import EC2Key
+from pycose.keys.curves import P256, P384, P521
+from pycose.messages import Sign1Message
 from pymdoccbor.mdoc.verifier import MdocCbor, MobileDocument
 
 from app.utils.utils import base64url_decode, base64url_encode, sanitize_for_logging
 
 logger = logging.getLogger(__name__)
+
+_CURVE_TO_COSE = {
+    "secp256r1": (P256, -7),
+    "secp384r1": (P384, -35),
+    "secp521r1": (P521, -36),
+}
+
+
+def jwk_thumbprint_sha256(public_jwk: dict) -> bytes:
+    """RFC 7638 SHA-256 thumbprint of an EC public JWK, as raw digest bytes."""
+    required = {
+        "crv": public_jwk["crv"],
+        "kty": public_jwk["kty"],
+        "x": public_jwk["x"],
+        "y": public_jwk["y"],
+    }
+    canonical = json.dumps(required, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).digest()
+
+
+def openid4vp_handover_info_hash(
+    client_id: str,
+    nonce: str,
+    jwk_thumbprint: bytes | None,
+    response_uri: str,
+) -> bytes:
+    """SHA-256 of the CBOR OpenID4VPHandoverInfo array (OpenID4VP B.2.6.1)."""
+    return hashlib.sha256(
+        cbor2.dumps([client_id, nonce, jwk_thumbprint, response_uri])
+    ).digest()
+
+
+def build_openid4vp_session_transcript(
+    client_id: str,
+    nonce: str,
+    jwk_thumbprint: bytes | None,
+    response_uri: str,
+) -> list:
+    """Build SessionTranscript from verifier request state."""
+    return [
+        None,
+        None,
+        [
+            "OpenID4VPHandover",
+            openid4vp_handover_info_hash(
+                client_id, nonce, jwk_thumbprint, response_uri
+            ),
+        ],
+    ]
+
+
+def present_mdoc(
+    issuer_signed_base64_url: str,
+    doctype: str,
+    client_id: str,
+    nonce: str,
+    response_uri: str,
+    holder_private_key: EllipticCurvePrivateKey,
+    jwk_thumbprint: bytes | None = None,
+    claim_paths: list[list[str]] | None = None,
+) -> str:
+    """
+    Build an OpenID4VP mdoc DeviceResponse with DeviceAuth over the verifier SessionTranscript.
+
+    :param issuer_signed_base64_url: Stored IssuerSigned credential (base64url CBOR).
+    :param doctype: Document type expected in the DeviceResponse envelope.
+    :param client_id: Verifier client_id used in OpenID4VPHandoverInfo.
+    :param nonce: Authorization Request nonce.
+    :param response_uri: Verifier response_uri.
+    :param holder_private_key: Wallet private key matching MSO deviceKey.
+    :param jwk_thumbprint: Response-encryption JWK thumbprint bytes, or None if unencrypted.
+    :param claim_paths: Optional DCQL claim paths ``[namespace, element]`` to disclose.
+    :return: Base64url-encoded DeviceResponse CBOR.
+    """
+    issuer_signed = cbor2.loads(base64url_decode(issuer_signed_base64_url))
+    if not isinstance(issuer_signed, dict):
+        raise ValueError("IssuerSigned mdoc non valido")
+
+    issuer_signed = _filter_issuer_signed_namespaces(issuer_signed, claim_paths)
+    session_transcript = build_openid4vp_session_transcript(
+        client_id, nonce, jwk_thumbprint, response_uri
+    )
+    device_namespaces = cbor2.CBORTag(24, cbor2.dumps({}))
+    device_signature = _sign_device_auth(
+        holder_private_key,
+        session_transcript,
+        doctype,
+        device_namespaces,
+    )
+    device_response = {
+        "version": "1.0",
+        "documents": [
+            {
+                "docType": doctype,
+                "issuerSigned": issuer_signed,
+                "deviceSigned": {
+                    "nameSpaces": device_namespaces,
+                    "deviceAuth": {"deviceSignature": device_signature},
+                },
+            }
+        ],
+        "status": 0,
+    }
+    return base64url_encode(cbor2.dumps(device_response, canonical=True))
+
+
+def _filter_issuer_signed_namespaces(
+    issuer_signed: dict, claim_paths: list[list[str]] | None
+) -> dict:
+    """Keep only IssuerSignedItems matching requested ``[namespace, element]`` paths."""
+    if not claim_paths:
+        return issuer_signed
+
+    wanted: dict[str, set[str]] = {}
+    for path in claim_paths:
+        if not isinstance(path, list) or len(path) < 2:
+            continue
+        namespace, element = path[0], path[1]
+        if isinstance(namespace, str) and isinstance(element, str):
+            wanted.setdefault(namespace, set()).add(element)
+    if not wanted:
+        return issuer_signed
+
+    namespaces = issuer_signed.get("nameSpaces") or {}
+    if not isinstance(namespaces, dict):
+        raise ValueError("IssuerSigned.nameSpaces non valido")
+
+    filtered = {}
+    for namespace, items in namespaces.items():
+        if namespace not in wanted:
+            continue
+        kept = []
+        for item in items or []:
+            element_id = _issuer_signed_item_element_id(item)
+            if element_id in wanted[namespace]:
+                kept.append(item)
+        if kept:
+            filtered[namespace] = kept
+
+    result = dict(issuer_signed)
+    result["nameSpaces"] = filtered
+    return result
+
+
+def _issuer_signed_item_element_id(item) -> str | None:
+    raw = item.value if isinstance(item, cbor2.CBORTag) else item
+    if isinstance(raw, (bytes, bytearray)):
+        try:
+            raw = cbor2.loads(raw)
+        except cbor2.CBORDecodeError:
+            return None
+    if isinstance(raw, cbor2.CBORTag):
+        try:
+            raw = cbor2.loads(raw.value) if isinstance(raw.value, (bytes, bytearray)) else raw.value
+        except cbor2.CBORDecodeError:
+            return None
+    if isinstance(raw, dict):
+        element = raw.get("elementIdentifier")
+        return element if isinstance(element, str) else None
+    return None
+
+
+def _ec_private_to_cose(holder_private_key: EllipticCurvePrivateKey) -> EC2Key:
+    curve_name = holder_private_key.curve.name
+    cose_curve, _ = _CURVE_TO_COSE.get(curve_name, (None, None))
+    if cose_curve is None:
+        raise ValueError(f"Curva EC non supportata per DeviceAuth: {curve_name}")
+    numbers = holder_private_key.private_numbers()
+    pub = numbers.public_numbers
+    size = (pub.x.bit_length() + 7) // 8
+    return EC2Key.from_dict(
+        {
+            1: 2,
+            -1: cose_curve.identifier,
+            -2: pub.x.to_bytes(size, "big"),
+            -3: pub.y.to_bytes(size, "big"),
+            -4: numbers.private_value.to_bytes(size, "big"),
+        }
+    )
+
+
+def _sign_device_auth(
+    holder_private_key: EllipticCurvePrivateKey,
+    session_transcript: list,
+    doctype: str,
+    device_namespaces,
+) -> list:
+    payload = cbor2.dumps(
+        cbor2.CBORTag(
+            24,
+            cbor2.dumps(
+                [
+                    "DeviceAuthentication",
+                    session_transcript,
+                    doctype,
+                    device_namespaces,
+                ]
+            ),
+        )
+    )
+    cose_key = _ec_private_to_cose(holder_private_key)
+    alg = {
+        P256.identifier: pycose.algorithms.Es256,
+        P384.identifier: pycose.algorithms.Es384,
+        P521.identifier: pycose.algorithms.Es512,
+    }[cose_key.crv.identifier]
+    msg = Sign1Message(phdr={Algorithm: alg}, payload=payload)
+    msg.key = cose_key
+    cose_obj = list(cbor2.loads(msg.encode(tag=False, sign=True)))
+    cose_obj[2] = None
+    return cose_obj
 
 
 def decode_and_verify_issuer_signed(
