@@ -59,9 +59,7 @@ def openid4vp_handover_info_hash(
     response_uri: str,
 ) -> bytes:
     """SHA-256 of the CBOR OpenID4VPHandoverInfo array (OpenID4VP B.2.6.1)."""
-    return hashlib.sha256(
-        cbor2.dumps([client_id, nonce, jwk_thumbprint, response_uri])
-    ).digest()
+    return hashlib.sha256(cbor2.dumps([client_id, nonce, jwk_thumbprint, response_uri])).digest()
 
 
 def build_openid4vp_session_transcript(
@@ -76,9 +74,7 @@ def build_openid4vp_session_transcript(
         None,
         [
             "OpenID4VPHandover",
-            openid4vp_handover_info_hash(
-                client_id, nonce, jwk_thumbprint, response_uri
-            ),
+            openid4vp_handover_info_hash(client_id, nonce, jwk_thumbprint, response_uri),
         ],
     ]
 
@@ -111,9 +107,7 @@ def present_mdoc(
         raise ValueError("IssuerSigned mdoc non valido")
 
     issuer_signed = _filter_issuer_signed_namespaces(issuer_signed, claim_paths)
-    session_transcript = build_openid4vp_session_transcript(
-        client_id, nonce, jwk_thumbprint, response_uri
-    )
+    session_transcript = build_openid4vp_session_transcript(client_id, nonce, jwk_thumbprint, response_uri)
     device_namespaces = cbor2.CBORTag(24, cbor2.dumps({}))
     device_signature = _sign_device_auth(
         holder_private_key,
@@ -138,13 +132,7 @@ def present_mdoc(
     return base64url_encode(cbor2.dumps(device_response, canonical=True))
 
 
-def _filter_issuer_signed_namespaces(
-    issuer_signed: dict, claim_paths: list[list[str]] | None
-) -> dict:
-    """Keep only IssuerSignedItems matching requested ``[namespace, element]`` paths."""
-    if not claim_paths:
-        return issuer_signed
-
+def _wanted_namespace_elements(claim_paths: list[list[str]]) -> dict[str, set[str]]:
     wanted: dict[str, set[str]] = {}
     for path in claim_paths:
         if not isinstance(path, list) or len(path) < 2:
@@ -152,6 +140,23 @@ def _filter_issuer_signed_namespaces(
         namespace, element = path[0], path[1]
         if isinstance(namespace, str) and isinstance(element, str):
             wanted.setdefault(namespace, set()).add(element)
+    return wanted
+
+
+def _keep_namespace_items(items, element_ids: set[str]) -> list:
+    kept = []
+    for item in items or []:
+        if _issuer_signed_item_element_id(item) in element_ids:
+            kept.append(item)
+    return kept
+
+
+def _filter_issuer_signed_namespaces(issuer_signed: dict, claim_paths: list[list[str]] | None) -> dict:
+    """Keep only IssuerSignedItems matching requested ``[namespace, element]`` paths."""
+    if not claim_paths:
+        return issuer_signed
+
+    wanted = _wanted_namespace_elements(claim_paths)
     if not wanted:
         return issuer_signed
 
@@ -163,11 +168,7 @@ def _filter_issuer_signed_namespaces(
     for namespace, items in namespaces.items():
         if namespace not in wanted:
             continue
-        kept = []
-        for item in items or []:
-            element_id = _issuer_signed_item_element_id(item)
-            if element_id in wanted[namespace]:
-                kept.append(item)
+        kept = _keep_namespace_items(items, wanted[namespace])
         if kept:
             filtered[namespace] = kept
 

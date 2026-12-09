@@ -451,6 +451,35 @@ class PresentationFlow:
             raise ValueError("Exception generation Response_uri request JWE/JWS")
         return jwt
 
+    def _encryption_jwk_thumbprint(self, enc: bool, response_enc_jwks: dict | None, rp_jwks: dict):
+        if not enc:
+            return None
+        enc_key_json = extract_key_for_enc(response_enc_jwks or rp_jwks)
+        if not enc_key_json:
+            return None
+        return jwk_thumbprint_sha256(json.loads(enc_key_json))
+
+    def _parse_response_uri_outcome(
+        self,
+        response_uri_response: dict,
+        response_mode: str,
+        rp_jwks: dict,
+        rp_client_id: str | None,
+    ) -> dict:
+        redirect_uri = response_uri_response.get("redirect_uri")
+        if not redirect_uri:
+            logger.warning(f"redirect_uri empty, json: {json.dumps(response_uri_response, indent=2)}")
+            return response_uri_response
+
+        logger.info(f"redirect_uri: {redirect_uri}")
+        callback_response = request_presentation_callback(
+            url=redirect_uri, proxies=self.proxies, no_proxy_domains=self.no_proxy_domains
+        )
+        logger.info(f"callback_response: {callback_response}")
+        if rp_client_id:  # todo: Check if necessary and compare the differences
+            return self._parse_presentation_callback(callback_response, response_mode, redirect_uri, rp_jwks)
+        return self.__parse_presentation_callback_v133(callback_response, response_mode, redirect_uri, rp_jwks)
+
     def _presentation_management_v133(
         self,
         enc: bool,
@@ -474,27 +503,19 @@ class PresentationFlow:
             raise ValueError("Public and private Key not found for wallet")
 
         wallet_private_key_jwk = priv_ec_key_obj_to_jwk(wallet_private_key)
-
         wallet_private_key_jwk_dict = wallet_private_key_jwk.export(as_dict=True)
-
         wallet_client_id = get_thumbprint_from_private_key(wallet_private_key)
         logger.debug(f"wallet_client_id: {wallet_client_id}")
-
         self.session["wallet_client_id"] = wallet_client_id
 
-        jwk_thumbprint = None
-        if enc:
-            enc_key_json = extract_key_for_enc(response_enc_jwks or rp_jwks)
-            if enc_key_json:
-                jwk_thumbprint = jwk_thumbprint_sha256(json.loads(enc_key_json))
-
+        jwk_thumbprint = self._encryption_jwk_thumbprint(enc, response_enc_jwks, rp_jwks)
         vp_token_claims = {}
-
+        audience = rp_client_id if rp_client_id else rp_response_uri  # todo check
         for item in credentials_presenting:
             self._add_credential_presentation_to_vp(
                 item,
                 vp_token_claims,
-                rp_client_id if rp_client_id else rp_response_uri,  # todo check
+                audience,
                 rp_nonce,
                 wallet_private_key,
                 wallet_private_key_jwk_dict,
@@ -506,40 +527,18 @@ class PresentationFlow:
             raise ValueError(_missing_presentation_message(credentials_presenting))
 
         logger.info(f"vp_token: {(list(vp_token_claims.keys()))}")
-
         response_uri_request_jwt = self._build_response_uri_request(
             enc, vp_token_claims, rp_state, response_enc_jwks or rp_jwks, wallet_private_key
         )
-
         logger.info(f"rp_response_uri: {rp_response_uri}")
-
         response_uri_response = request_response_uri(
             url=rp_response_uri,
             response_uri_request_jwt=response_uri_request_jwt,
             proxies=self.proxies,
             no_proxy_domains=self.no_proxy_domains,
         )
-
         logger.info(f"response_uri_response: {response_uri_response}")
-
-        redirect_uri = response_uri_response.get("redirect_uri")
-
-        if redirect_uri:
-            logger.info(f"redirect_uri: {redirect_uri}")
-
-            callback_response = request_presentation_callback(
-                url=redirect_uri, proxies=self.proxies, no_proxy_domains=self.no_proxy_domains
-            )
-
-            logger.info(f"callback_response: {callback_response}")
-            if rp_client_id:  # todo: Check if necessary and compare the differences
-                return self._parse_presentation_callback(callback_response, response_mode, redirect_uri, rp_jwks)
-
-            return self.__parse_presentation_callback_v133(callback_response, response_mode, redirect_uri, rp_jwks)
-        else:
-            logger.warning(f"redirect_uri empty, json: {json.dumps(response_uri_response, indent=2)}")
-
-            return response_uri_response
+        return self._parse_response_uri_outcome(response_uri_response, response_mode, rp_jwks, rp_client_id)
 
     def _parse_presentation_callback(
         self, callback_response: str, response_mode: str, redirect_uri: str, rp_jwks: dict
