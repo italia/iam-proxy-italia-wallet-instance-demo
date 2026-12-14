@@ -1825,7 +1825,7 @@ typing-extensions = ">=4.14.1"
 
 [[package]]
 name = "pyeudiw"
-version = "2.14.0"
+version = "2.15.0"
 description = "Python toolchain for building an OpenID4VP RP with a SATOSA backend compliant to the Italian Wallet Solution."
 optional = false
 python-versions = "*"
@@ -1851,8 +1851,8 @@ test = ["pytest", "pytest-mock"]
 [package.source]
 type = "git"
 url = "https://github.com/italia/eudi-wallet-it-python"
-reference = "2.14.0"
-resolved_reference = "b005b3bd522b292864aa189fe5415197059f6b9e"
+reference = "2.15.0"
+resolved_reference = "b483df4e6ae5728000ffd6faae44916472e96d62"
 
 [[package]]
 name = "pyjwt"
@@ -2264,4 +2264,4 @@ propcache = ">=0.2.1"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "b71cadf955e4c934cce6aa526262f0c6bb2081118882617ca80ad495985a431d"
+content-hash = "ba41035d3b6b10be09827f5cee6203a4f3babfedf61ba3fb032b7535187076c6"
