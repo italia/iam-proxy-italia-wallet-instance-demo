@@ -10,7 +10,7 @@ include = []
 
 [project]
 name = "iam-proxy-italia-wallet-instance-demo"
-version = "1.7.0"
+version = "1.8.0"
 readme = "README.md"
 requires-python = ">=3.12,<4.0"
 dependencies = [
@@ -27,7 +27,7 @@ dependencies = [
     "requests==2.33.0",
     "urllib3==2.8.0",
     "pymdoccbor>=1.5.0",
-    "pyeudiw @ git+https://github.com/italia/eudi-wallet-it-python@2.14.0",
+    "pyeudiw @ git+https://github.com/italia/eudi-wallet-it-python@2.15.0",
     "pyyaml (>=6.0.3,<7.0.0)"
 ]
 
