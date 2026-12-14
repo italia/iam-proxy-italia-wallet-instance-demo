@@ -429,7 +429,7 @@ class PresentationFlow:
             holder_private_jwk_dict=wallet_private_key_jwk_dict,
         )
         if presentation:
-            vp_token_claims[item["id"]] = presentation
+            vp_token_claims[item["id"]] = [presentation]
 
     def _build_response_uri_request(
         self, enc: bool, vp_token_claims: dict, rp_state: str, rp_jwks: dict, wallet_private_key
