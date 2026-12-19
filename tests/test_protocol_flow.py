@@ -18,7 +18,13 @@ from jwcrypto import jwk
 
 from app.store import app_state
 from app.utils.sdJwtUtils import issue_sd_jwt
-from app.utils.utils import ec_private_key_from_pem_file, get_thumbprint_from_private_key, pub_ec_key_obj_to_jwk
+from app.utils.utils import (
+    ec_private_key_from_pem_file,
+    generate_pem_keys,
+    get_thumbprint_from_private_key,
+    pub_ec_key_obj_to_jwk,
+)
+from tests.test_x509_client_id import Verifier, certificate_hash
 
 TRUST = "https://trust-anchor.example.org"
 PROVIDER = "https://provider.example.org"
@@ -82,6 +88,8 @@ class LocalIssuer:
         self.callback_state = "rp-state"
         self.callback_iss = VERIFIER
         self.callback_code = None
+        self.sign_request = None
+        self.sign_callback = _sign
 
     def _wallet_key(self):
         return ec_private_key_from_pem_file(os.path.join(self.key_dir, "pvt_key.pem"))
@@ -178,32 +186,34 @@ class LocalIssuer:
         )
 
     def _request_object(self):
+        if self.sign_request:
+            return self.sign_request(self._request_claims())
+        return _sign(self._request_claims(), "oauth-authz-req+jwt")
+
+    def _request_claims(self):
         now = _now()
-        return _sign(
-            {
-                "iss": VERIFIER,
-                "client_id": VERIFIER,
-                "state": "rp-state",
-                "nonce": "rp-nonce",
-                "response_uri": VERIFIER + "/response",
-                "response_type": "vp_token",
-                "response_mode": "direct_post.jwt",
-                "iat": now,
-                "exp": now + 600,
-                "dcql_query": {
-                    "credentials": [
-                        {
-                            "id": "pid",
-                            "format": "dc+sd-jwt",
-                            "meta": {"vct_values": [PID_VCT]},
-                            "claims": [{"path": ["given_name"]}],
-                        }
-                    ]
-                },
-                "client_metadata": {"jwks": {"keys": [ENC_PUBLIC]}, "client_name": "Sportello"},
+        return {
+            "iss": VERIFIER,
+            "client_id": VERIFIER,
+            "state": "rp-state",
+            "nonce": "rp-nonce",
+            "response_uri": VERIFIER + "/response",
+            "response_type": "vp_token",
+            "response_mode": "direct_post.jwt",
+            "iat": now,
+            "exp": now + 600,
+            "dcql_query": {
+                "credentials": [
+                    {
+                        "id": "pid",
+                        "format": "dc+sd-jwt",
+                        "meta": {"vct_values": [PID_VCT]},
+                        "claims": [{"path": ["given_name"]}],
+                    }
+                ]
             },
-            "oauth-authz-req+jwt",
-        )
+            "client_metadata": {"jwks": {"keys": [ENC_PUBLIC]}, "client_name": "Sportello"},
+        }
 
     def _callback(self):
         thumb = self._thumb()
@@ -211,7 +221,7 @@ class LocalIssuer:
         claims = {"iss": self.callback_iss, "aud": thumb, "state": self.callback_state, "iat": now, "exp": now + 600}
         if self.callback_code:
             claims["code"] = self.callback_code
-        token = _sign(claims)
+        token = self.sign_callback(claims)
         return f'<html><body><form><input type="hidden" name="response" value="{token}"></form></body></html>'
 
     def __call__(self, method, url, kwargs):
@@ -437,6 +447,62 @@ class ProtocolFlowTests(unittest.TestCase):
                     ]
                 )
                 self.assertTrue(shared["success"])
+
+    def _present_with_certificate(self, verifier, client_id, claims=None, sign_callback=None):
+        """Present the held PID to a verifier known only by the certificate of its request."""
+        from app.service.itwallet_service import ItWalletService
+
+        issuer = LocalIssuer(self.config_dir)
+        issuer.sign_request = lambda request: verifier.sign({**request, "client_id": client_id, **(claims or {})})
+        issuer.sign_callback = sign_callback or verifier.sign
+        issuer.callback_iss = client_id
+        requested_urls = []
+
+        def call(method):
+            def request(url, **kwargs):
+                requested_urls.append(url)
+                return issuer(method, url, kwargs)
+
+            return request
+
+        app_state.credential_store.clear()
+        app_state.ec_store.clear()
+        app_state.selected_country = "IT"
+        generate_pem_keys(*(os.path.join(self.config_dir, name) for name in ("pvt_key.pem", "pub_key.pem")))
+        issued = issuer._credential("pid-1")
+        app_state.credential_store.add("pid-1", issued, PID_VCT, {"given_name": "Ada"})
+        wallet_instance = {**self.app.config["wallet_instance"], "trusted_root_certs": [verifier.root_pem]}
+        with (
+            patch("app.utils.http_utils.requests.get", call("GET")),
+            patch("app.utils.http_utils.requests.post", call("POST")),
+            patch.dict(self.app.config, {"wallet_instance": wallet_instance}),
+            self.app.test_request_context(),
+        ):
+            session["authenticated"] = True
+            session["session_id"] = "session-x509"
+            service = ItWalletService(session)
+            requested = service.present_to_verifier(client_id, VERIFIER + "/request", "get", "st")
+            presented = service.complete_presentation(requested)
+        self.assertFalse([url for url in requested_urls if "openid-federation" in url])
+        return presented
+
+    def test_present_to_verifier_with_x509_hash_client_id(self):
+        verifier = Verifier()
+        client_id = f"x509_hash:{certificate_hash(verifier.leaf)}"
+
+        presented = self._present_with_certificate(verifier, client_id)
+        self.assertTrue(presented["success"])
+        self.assertEqual(presented["relying_party"]["client_id"], client_id)
+
+        # OpenID4VP 1.0: the wallet ignores iss in the request object
+        self.assertTrue(self._present_with_certificate(verifier, client_id, {"iss": "other"})["success"])
+
+        with self.assertRaisesRegex(ValueError, "client_id atteso"):
+            self._present_with_certificate(verifier, client_id, {"client_id": VERIFIER})
+        with self.assertRaisesRegex(ValueError, "Firma JWT non valida"):
+            self._present_with_certificate(verifier, client_id, sign_callback=_sign)
+        with self.assertRaisesRegex(ValueError, "non corrisponde"):
+            self._present_with_certificate(verifier, f"x509_hash:{certificate_hash(verifier.root)}")
 
     def test_failed_presentation_abandons_incomplete_issuance(self):
         from app.service.itwallet_service import ItWalletService

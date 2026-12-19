@@ -298,14 +298,21 @@ def validate_access_token(
         raise ValueError(f"cnf.jkt not valid: expected '{expected_cnf_jkt_value}', found {jkt}")
 
 
-def parse_rp_authorization_request(json_content: dict, client_id: str) -> tuple[list, str, str, str]:
-    """Validate RP Authorization Request JWT. Returns (credentials_requested, state, nonce, response_uri)."""
+def parse_rp_authorization_request(
+    json_content: dict, client_id: str, check_iss: bool = True
+) -> tuple[list, str, str, str]:
+    """
+    Validate RP Authorization Request JWT. Returns (credentials_requested, state, nonce, response_uri).
+
+    OpenID4VP 1.0 has the wallet ignore ``iss``: ``check_iss`` is False when the client_id is not an entity URL.
+    """
     if not json_content:
         raise ValueError("JWT nel Request_uri response non specificato")
     pres_rt = extract_claim(current_app.config, "metadata.presentation_flow.response_type")
     pres_rm = extract_claim(current_app.config, "metadata.presentation_flow.response_mode")
     require_jwt_claim(json_content, "client_id", expected=client_id, msg=f"client_id atteso '{client_id}'")
-    require_jwt_claim(json_content, "iss", expected=client_id, msg=f"iss atteso '{client_id}'")
+    if check_iss:
+        require_jwt_claim(json_content, "iss", expected=client_id, msg=f"iss atteso '{client_id}'")
     state = require_jwt_claim(json_content, "state", msg="Claim 'state' mancante")
     nonce = require_jwt_claim(json_content, "nonce", msg="Claim 'nonce' mancante")
     response_uri = require_jwt_claim(json_content, "response_uri", msg="Claim 'response_uri' mancante")

@@ -97,6 +97,7 @@ from app.utils.itwalletUtils import (
 from app.utils.jwtUtils import decode_and_verify_jwt, extract_key_for_enc, is_jwt
 from app.utils.oidFedUtils import oid_fed_fetch_openid_configuration, oid_fed_list
 from app.utils.sdJwtUtils import decode_and_verify_sd_jwt, paths_to_nested_dict, present_sd_jwt
+from app.utils.trusted_roots import trusted_roots_from_wallet_config
 from app.utils.utils import (
     ec_private_key_from_pem_file,
     ec_public_key_from_pem_file,
@@ -108,6 +109,7 @@ from app.utils.utils import (
     pub_ec_key_obj_to_jwk,
     sanitize_for_logging,
 )
+from app.utils.x509ClientId import jwks_from_x509_hash
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +130,28 @@ def _client_id_discovery(client_id: str) -> tuple[str, str]:
             raise ValueError("L'identificativo x509_hash è assente.")
         return "x509_hash", identifier
     raise ValueError("Il prefisso del client_id non è supportato.")
+
+
+def _request_certificate_jwks(discovery: str, identifier: str, request_object: str) -> dict | None:
+    """Chiave del certificato della richiesta. None se le chiavi sono nell'Entity Configuration."""
+    if discovery != "x509_hash":
+        return None
+    trusted_roots = trusted_roots_from_wallet_config(current_app.config.get("wallet_instance"))
+    return jwks_from_x509_hash(request_object, identifier, trusted_roots)
+
+
+def _federated_verifier_jwks(entity_configuration: dict, client_id: str) -> dict:
+    jwks = extract_claim(entity_configuration, f"metadata.{METADATA_TYPE_CREDENTIAL_VERIFIER}.jwks")
+    if not jwks:
+        raise ValueError(f"Non trovata in memoria alcuna chiave JWK del Relying Party / Verifier {client_id}")
+    return jwks
+
+
+def _stored_verifier_jwks(client_id: str) -> dict:
+    entity_configuration = app_state.ec_store.get(client_id)
+    if not entity_configuration:
+        raise ValueError(f"Non trovato in memoria l'Entity Configuration dell'entità {client_id}")
+    return _federated_verifier_jwks(entity_configuration, client_id)
 
 
 class PresentationFlow:
@@ -162,6 +186,7 @@ class PresentationFlow:
         Metodo pubblico per effettuare il login ad un Relying Party / Verifier, incluso fetch dell'EC del Relying Party / Verifier.
         In sessione vengono salvati:
              self.session["rp_client_id"]
+             self.session["rp_request_jwks"]
              self.session["rp_nonce"]
              self.session["rp_state"]
              self.session["rp_response_uri"]
@@ -199,20 +224,21 @@ class PresentationFlow:
 
         discovery, identifier = _client_id_discovery(clientId)
         logger.info("Discovery del verificatore: %s", discovery)
-        if discovery == "x509_hash":
-            raise ValueError("Il client_id x509_hash si risolve dal certificato della richiesta.")
-        external_verifier_ec = self._entity_configuration_management(
-            identifier,
-            [METADATA_TYPE_FEDERATION_ENTITY, METADATA_TYPE_CREDENTIAL_VERIFIER],
-            trust_root_url,
-        )
+        # x509_hash non ha discovery dei metadata: il verificatore è descritto solo dalla sua richiesta
+        external_verifier_ec = {}
+        if discovery == "openid_federation":
+            external_verifier_ec = self._entity_configuration_management(
+                identifier,
+                [METADATA_TYPE_FEDERATION_ENTITY, METADATA_TYPE_CREDENTIAL_VERIFIER],
+                trust_root_url,
+            )
 
-        logger.info(
-            f"EC for {clientId} validated successfully with metadata types: {[METADATA_TYPE_FEDERATION_ENTITY, METADATA_TYPE_CREDENTIAL_VERIFIER]}"
-        )
+            logger.info(
+                f"EC for {clientId} validated successfully with metadata types: {[METADATA_TYPE_FEDERATION_ENTITY, METADATA_TYPE_CREDENTIAL_VERIFIER]}"
+            )
 
-        # Salvataggio in memoria Flask external_verifier_ec
-        app_state.ec_store.add(clientId, external_verifier_ec)
+            # Salvataggio in memoria Flask external_verifier_ec
+            app_state.ec_store.add(clientId, external_verifier_ec)
 
         # Build authorization query string
         params = {
@@ -234,15 +260,13 @@ class PresentationFlow:
         if not is_jwt(request_uri_response):
             raise ValueError("La Request_uri response ricevuta dal Relying Party / Verifier non è un JWT")
 
-        query_filter = f"metadata.{METADATA_TYPE_CREDENTIAL_VERIFIER}.jwks"
-        verifier_jwks = extract_claim(external_verifier_ec, query_filter)
-        if not verifier_jwks:
-            raise ValueError(f"Non trovata in memoria alcuna chiave JWK del Relying Party / Verifier {clientId}")
+        request_jwks = _request_certificate_jwks(discovery, identifier, request_uri_response)
+        verifier_jwks = request_jwks or _federated_verifier_jwks(external_verifier_ec, clientId)
 
         try:
             request_uri_response_jwt_payload = decode_and_verify_jwt(request_uri_response, verifier_jwks)
             credentials_requested, rp_state, rp_nonce, rp_response_uri = parse_rp_authorization_request(
-                request_uri_response_jwt_payload, clientId
+                request_uri_response_jwt_payload, clientId, check_iss=discovery == "openid_federation"
             )
             logger.info(f"credential_requested: {credentials_requested}")
         except ValueError as ve:
@@ -262,6 +286,7 @@ class PresentationFlow:
             transaction_id = ""
 
         self.session["rp_client_id"] = clientId
+        self.session["rp_request_jwks"] = request_jwks
         self.session["rp_state"] = rp_state
         self.session["rp_nonce"] = rp_nonce
         self.session["rp_response_uri"] = rp_response_uri
@@ -303,10 +328,8 @@ class PresentationFlow:
         if not rp_client_id:
             raise ValueError("Non trovato l'URL del Relying Party / Verifier nella sessione")
 
-        # recupero EC del Relying Party / Verifier dalla memoria usando come chiave di ricerca l'id del Relying Party / Verifier
-        rp_ec = app_state.ec_store.get(rp_client_id)
-        if not rp_ec:
-            raise ValueError(f"Non trovato in memoria l'Entity Configuration dell'entità {rp_client_id}")
+        # Recupero JWK da usare per validare il jwt ricevuto in risposta dalla presentazione
+        rp_jwks = self.session.get("rp_request_jwks") or _stored_verifier_jwks(rp_client_id)
 
         # recupero i dati del RP Authorization Request dalla sessione
         rp_state = self.session.get("rp_state")
@@ -321,12 +344,6 @@ class PresentationFlow:
 
         if not rp_response_uri:
             raise ValueError("Nessun rp_response_uri trovato nella memoria")
-
-        # Recupero JWK da usare per validare il jwt ricevuto in risposta dalla presentazione
-        query_filter = f"metadata.{METADATA_TYPE_CREDENTIAL_VERIFIER}.jwks"
-        rp_jwks = extract_claim(rp_ec, query_filter)
-        if not rp_jwks:
-            raise ValueError(f"Non trovata in memoria alcuna chiave JWK Relying Party / Verifier {rp_client_id}")
 
         logger.debug(f"rp_jwks: {rp_jwks}")
 
