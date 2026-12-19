@@ -473,7 +473,11 @@ class BranchCoverageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 service.present_to_verifier(VERIFIER, VERIFIER + "/request", "get", "st")
             session["session_id"] = "session-1"
-            with self.assertRaises(ValueError):
+            request_object = _Response("not a JWT", "application/oauth-authz-req+jwt")
+            with (
+                patch("app.utils.http_utils.requests.get", return_value=request_object),
+                self.assertRaises(ValueError),
+            ):
                 service.present_to_verifier("x509_hash:abcd", VERIFIER + "/request", "get", "st")
             with self.assertRaises(ValueError):
                 service.complete_presentation([])
