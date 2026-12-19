@@ -1113,3 +1113,18 @@ msgstr "Requested credentials"
 
 msgid "Attestati presentati"
 msgstr "Presented credentials"
+
+msgid "La richiesta del Relying Party non contiene la catena di certificati x5c."
+msgstr "The Relying Party request does not contain the x5c certificate chain."
+
+msgid "La catena di certificati x5c del Relying Party non è leggibile."
+msgstr "The x5c certificate chain of the Relying Party cannot be read."
+
+msgid "Il certificato del Relying Party non corrisponde al client_id x509_hash."
+msgstr "The Relying Party certificate does not match the x509_hash client_id."
+
+msgid "Il certificato del Relying Party non è emesso da un'autorità attendibile."
+msgstr "The Relying Party certificate is not issued by a trusted authority."
+
+msgid "Il certificato del Relying Party non contiene una chiave EC."
+msgstr "The Relying Party certificate does not contain an EC key."
