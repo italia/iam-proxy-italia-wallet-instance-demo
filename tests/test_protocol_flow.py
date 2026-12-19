@@ -1,6 +1,5 @@
 """Issuance and presentation through the public service methods, with local JWKS."""
 
-import base64
 import json
 import os
 import secrets
@@ -45,14 +44,8 @@ def _sign(payload, typ="JWT"):
 
     pem = pem_private_key_from_jwk_dict(SIGN_PRIVATE)
     headers = {"kid": "issuer-key", "alg": "ES256", "typ": typ}
-    body = dict(payload)
-    for _ in range(8):
-        body["jti"] = secrets.token_hex(8)
-        token = jwt.encode(body, pem, algorithm="ES256", headers=headers)
-        signature = base64.urlsafe_b64decode(token.split(".")[2] + "==")
-        if not signature or signature[0] != 0x30:
-            return token
-    return token
+    body = dict(payload, jti=secrets.token_hex(8))
+    return jwt.encode(body, pem, algorithm="ES256", headers=headers)
 
 
 def _now():

@@ -10,6 +10,9 @@ from app.utils.utils import base64url_decode, base64url_encode, pem_public_key_f
 
 logger = logging.getLogger(__name__)
 
+# Lunghezza in byte di R+S (RFC 7518 §3.4).
+_RS_SIGNATURE_LENGTHS = {"ES256": 64, "ES384": 96, "ES512": 132}
+
 
 def der_signature_to_rs(der_sig: bytes, key_size=256):
     """
@@ -93,7 +96,9 @@ def _convert_der_signature_if_needed(
 ) -> str:
     """Convert DER signature to R+S if needed. Returns updated signed_jwt."""
     sig_bytes = base64url_decode(sig_b64)
-    if not sig_bytes or sig_bytes[0] != 0x30:
+    # Anche R può iniziare con 0x30: una firma lunga esattamente quanto R+S è già nel formato giusto.
+    is_rs = len(sig_bytes) == _RS_SIGNATURE_LENGTHS.get(header.get("alg"))
+    if is_rs or not sig_bytes or sig_bytes[0] != 0x30:
         logger.debug("ℹ️  La firma non sembra in formato DER, proseguo senza conversione")
         return signed_jwt
     logger.warning("⚠️  La firma del jwt sembra in formato DER, provo a convertirla in R+S concatenati")
