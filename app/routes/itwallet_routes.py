@@ -326,7 +326,7 @@ def loginToRelyingParty():
     _clear_session()
     try:
         data = request.get_json()
-        client_id, request_uri, request_uri_method, state = _validate_login_to_rp_request(data)
+        client_id, request_uri, request_uri_method = _validate_login_to_rp_request(data)
 
         logger.info("Body richiesta: %s", sanitize_for_logging(data))
         logger.info(
@@ -335,7 +335,7 @@ def loginToRelyingParty():
         logger.info("Il contenuto del QR Code è un URL valido: %s", sanitize_for_logging(data.get("qrCodeContent")))
 
         service = ItWalletService(session)
-        result = service.present_to_verifier(client_id, request_uri, request_uri_method, state)
+        result = service.present_to_verifier(client_id, request_uri, request_uri_method)
 
         status_code = 200 if result["success"] else 500
         return jsonify(result), status_code

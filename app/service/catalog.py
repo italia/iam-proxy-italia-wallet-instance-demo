@@ -645,8 +645,8 @@ def _require_param(value: str | None, msg: str) -> str:
     return value
 
 
-def _validate_login_to_rp_request(data: dict) -> tuple[str, str, str, str]:
-    """Validate request data and extract clientId, requestUri, requestUriMethod, state. Raises ValueError on error."""
+def _validate_login_to_rp_request(data: dict) -> tuple[str, str, str]:
+    """Validate request data and extract clientId, requestUri, requestUriMethod. Raises ValueError on error."""
     rp_id = data.get("relyingPartyId") or ""
     qr_content = data.get("qrCodeContent") or ""
     rp_parsed = urlparse(rp_id)
@@ -666,8 +666,4 @@ def _validate_login_to_rp_request(data: dict) -> tuple[str, str, str, str]:
         _("Il QR non contiene il parametro request_uri."),
     )
     request_uri_method = estrai_parametro_query_string(qr_content, "request_uri_method") or "get"
-    state = _require_param(
-        estrai_parametro_query_string(qr_content, "state"),
-        _("Il QR non contiene il parametro state."),
-    )
-    return client_id, request_uri, request_uri_method, state
+    return client_id, request_uri, request_uri_method

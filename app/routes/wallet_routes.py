@@ -703,7 +703,7 @@ def presentation_phase():
     try:
         params = parse_url_to_dict(qrcode_data)
         credentials = it_wallet_service.present_to_verifier(
-            params.get("client_id"), params.get("request_uri"), params.get("request_uri_method"), params.get("state")
+            params.get("client_id"), params.get("request_uri"), params.get("request_uri_method")
         )
     except Exception as e:
         logger.error(f"Error, message: {e}")

@@ -26,7 +26,7 @@ import json
 import logging
 import os
 from typing import Optional, Tuple
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlparse
 
 from bs4 import BeautifulSoup
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey, EllipticCurvePublicKey
@@ -157,7 +157,7 @@ class PresentationFlow:
         logger.info(f"jwt_payload {json.dumps(jwt_payload, indent=2, ensure_ascii=False)}")
         return credentials_requested, rp_state, rp_nonce, rp_response_uri
 
-    def present_to_verifier(self, clientId: str, requestUri: str, requestUriMethod: str, state: str):
+    def present_to_verifier(self, clientId: str, requestUri: str, requestUriMethod: str, state: str | None = None):
         """
         Metodo pubblico per effettuare il login ad un Relying Party / Verifier, incluso fetch dell'EC del Relying Party / Verifier.
         In sessione vengono salvati:
@@ -214,19 +214,11 @@ class PresentationFlow:
         # Salvataggio in memoria Flask external_verifier_ec
         app_state.ec_store.add(clientId, external_verifier_ec)
 
-        # Build authorization query string
-        params = {
-            "client_id": clientId,
-            "request_uri": requestUri,
-            "request_uri_method": requestUriMethod,
-            "state": state,
-        }
-        query_string = f"?{urlencode(params)}"
-
+        # Fetch the request_uri value as received, including the one-time query.
         # @TODO Implements the POST logic: https://italia.github.io/eid-wallet-it-docs/versione-corrente/en/pid-eaa-presentation.html Steps 6-9 (Authorization Request)!!!
         # @TODO Add strategy pattern for
         request_uri_response = request_request_uri(
-            url=requestUri, query_string=query_string, proxies=self.proxies, no_proxy_domains=self.no_proxy_domains
+            url=requestUri, query_string="", proxies=self.proxies, no_proxy_domains=self.no_proxy_domains
         )
 
         logger.info(f"response: {request_uri_response}")

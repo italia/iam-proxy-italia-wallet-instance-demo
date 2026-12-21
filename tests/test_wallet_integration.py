@@ -274,7 +274,7 @@ class WalletDemoIntegrationTests(unittest.TestCase):
             "contacts": ["desk@verifier.example.org"],
         }
 
-        def present(service, client_id, request_uri, method, state):
+        def present(service, client_id, request_uri, method, state=None):
             session["rp_display"] = relying_party
             session["rp_transaction_id"] = "tx-1"
             return requested
