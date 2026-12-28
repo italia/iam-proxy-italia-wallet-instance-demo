@@ -369,8 +369,8 @@ def _check_validity_info(validity_info: dict) -> None:
     valid_until_dt = validity_info["validUntil"]
     now_utc_ts = datetime.now(tz=timezone.utc)
 
-    if not (valid_from_dt <= signed_dt <= valid_until_dt):
-        raise ValueError("Field 'signed' is not within the range ['validFrom', 'validUntil']")
+    if not (signed_dt <= valid_from_dt <= valid_until_dt):
+        raise ValueError("Field 'validFrom' is not within the range ['signed', 'validUntil']")
 
     if valid_from_dt > now_utc_ts:
         raise ValueError("Field 'validFrom' is in the future")
