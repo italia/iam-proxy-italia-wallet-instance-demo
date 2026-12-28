@@ -202,7 +202,7 @@ def _ec_private_to_cose(holder_private_key: EllipticCurvePrivateKey) -> EC2Key:
         raise ValueError(f"Curva EC non supportata per DeviceAuth: {curve_name}")
     numbers = holder_private_key.private_numbers()
     pub = numbers.public_numbers
-    size = (pub.x.bit_length() + 7) // 8
+    size = (holder_private_key.curve.key_size + 7) // 8
     return EC2Key.from_dict(
         {
             1: 2,
